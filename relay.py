@@ -1,4 +1,3 @@
-import asyncio
 import os
 from dataclasses import dataclass
 from typing import Iterable
@@ -56,22 +55,22 @@ def create_app(settings: Settings | None = None) -> Flask:
     app.config["RELAY_SETTINGS"] = resolved_settings
 
     @app.get("/health")
-    async def health() -> Response:
+    def health() -> Response:
         return jsonify({"ok": True})
 
     @app.route("/v1/models", methods=["GET"])
-    async def models() -> Response:
+    def models() -> Response:
         auth_response = _authorize_request(resolved_settings)
         if auth_response is not None:
             return auth_response
-        return await _relay_request(resolved_settings, "/v1/models")
+        return _relay_request(resolved_settings, "/v1/models")
 
     @app.route("/v1/responses", methods=["POST"])
-    async def responses() -> Response:
+    def responses() -> Response:
         auth_response = _authorize_request(resolved_settings)
         if auth_response is not None:
             return auth_response
-        return await _relay_request(resolved_settings, "/v1/responses")
+        return _relay_request(resolved_settings, "/v1/responses")
 
     @app.errorhandler(404)
     def not_found(_: Exception) -> Response:
@@ -140,14 +139,13 @@ def _open_upstream(
     return urlopen(upstream_request, timeout=settings.timeout)
 
 
-async def _relay_request(settings: Settings, path: str) -> Response:
+def _relay_request(settings: Settings, path: str) -> Response:
     body = request.get_data(cache=False)
     incoming_headers = dict(request.headers.items())
     query_string = request.query_string.decode("utf-8")
     method = request.method
     try:
-        upstream = await asyncio.to_thread(
-            _open_upstream,
+        upstream = _open_upstream(
             settings,
             path,
             body,
@@ -181,7 +179,7 @@ async def _relay_request(settings: Settings, path: str) -> Response:
             direct_passthrough=True,
         )
 
-    payload = await asyncio.to_thread(upstream.read)
+    payload = upstream.read()
     upstream.close()
     return Response(payload, status=status_code, headers=upstream_headers)
 
