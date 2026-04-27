@@ -20,6 +20,9 @@ Set these environment variables before starting `relay.py`:
 - `RELAY_TOOL_COMMAND_TIMEOUT_SECONDS`: maximum command runtime, defaults to `30`
 - `RELAY_TOOL_MAX_OUTPUT_BYTES`: maximum stdout/stderr bytes returned per command stream, defaults to `20000`
 - `RELAY_MAX_TOOL_ITERATIONS`: maximum Responses tool-call turns per request, defaults to `8`
+- `RELAY_TOOL_SANDBOX`: command sandbox mode, defaults to `platform`
+
+`RELAY_TOOL_SANDBOX=platform` runs `run_command` through Bubblewrap (`bwrap`) on Linux or Seatbelt (`sandbox-exec`) on macOS. The command sandbox allows read/write access to `RELAY_TOOL_ROOT`, read-only filesystem access outside that root, temporary file access, and blocks network access by default. Set `RELAY_TOOL_SANDBOX=none` only for local development when you explicitly want unsandboxed command execution.
 
 ## Local tools
 
@@ -27,7 +30,7 @@ For `/v1/responses` requests, the relay adds three function tools before forward
 
 - `read_file`: reads a UTF-8 text file under `RELAY_TOOL_ROOT`
 - `write_file`: writes UTF-8 text content under `RELAY_TOOL_ROOT`
-- `run_command`: executes a shell command with an optional workspace-relative `cwd`
+- `run_command`: executes a sandboxed shell command with an optional workspace-relative `cwd`
 
 When the upstream response contains matching `function_call` output items, the relay executes the tool locally and sends the prior response output plus `function_call_output` items back to `/v1/responses` until the model returns a response without local tool calls or `RELAY_MAX_TOOL_ITERATIONS` is reached. Streaming requests still stream upstream SSE chunks to the client while the relay watches completed response events and continues the tool loop.
 

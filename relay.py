@@ -1,5 +1,7 @@
 import json
 import os
+import platform
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +40,7 @@ class Settings:
     tool_command_timeout: float
     tool_max_output_bytes: int
     max_tool_iterations: int
+    tool_sandbox: str
 
 
 def load_settings() -> Settings:
@@ -58,6 +61,7 @@ def load_settings() -> Settings:
         tool_command_timeout=float(os.environ.get("RELAY_TOOL_COMMAND_TIMEOUT_SECONDS", "30")),
         tool_max_output_bytes=int(os.environ.get("RELAY_TOOL_MAX_OUTPUT_BYTES", "20000")),
         max_tool_iterations=int(os.environ.get("RELAY_MAX_TOOL_ITERATIONS", "8")),
+        tool_sandbox=os.environ.get("RELAY_TOOL_SANDBOX", "platform"),
     )
 
 
@@ -627,10 +631,10 @@ def _run_command(settings: Settings, args: dict[str, Any]) -> str:
     if not cwd.is_dir():
         raise ValueError("cwd must be an existing directory")
     timeout = _optional_timeout(settings, args.get("timeout_seconds"))
+    argv = _sandbox_command(settings, command, cwd)
     completed = subprocess.run(
-        command,
+        argv,
         cwd=cwd,
-        shell=True,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -642,6 +646,97 @@ def _run_command(settings: Settings, args: dict[str, Any]) -> str:
         "stderr": _truncate(completed.stderr, settings.tool_max_output_bytes),
     }
     return json.dumps(result)
+
+
+def _sandbox_command(settings: Settings, command: str, cwd: Path) -> list[str]:
+    mode = settings.tool_sandbox.lower()
+    if mode == "none":
+        return ["/bin/sh", "-lc", command]
+    if mode != "platform":
+        raise ValueError("RELAY_TOOL_SANDBOX must be 'platform' or 'none'")
+
+    system = platform.system()
+    if system == "Linux":
+        return _bubblewrap_command(settings, command, cwd)
+    if system == "Darwin":
+        return _seatbelt_command(settings, command, cwd)
+    raise ValueError(f"unsupported tool sandbox platform: {system}")
+
+
+def _bubblewrap_command(settings: Settings, command: str, cwd: Path) -> list[str]:
+    bwrap = shutil.which("bwrap") or shutil.which("bubblewrap")
+    if not bwrap:
+        raise ValueError("bubblewrap is required for RELAY_TOOL_SANDBOX=platform on Linux")
+
+    root = _tool_root(settings)
+    argv = [
+        bwrap,
+        "--die-with-parent",
+        "--unshare-all",
+        "--new-session",
+        "--ro-bind",
+        "/",
+        "/",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--setenv",
+        "HOME",
+        str(root),
+        "--setenv",
+        "TMPDIR",
+        "/tmp",
+        "--setenv",
+        "PATH",
+        os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+    ]
+    argv.extend(
+        [
+            "--bind",
+            str(root),
+            str(root),
+            "--chdir",
+            str(cwd),
+            "/bin/sh",
+            "-lc",
+            command,
+        ]
+    )
+    return argv
+
+
+def _seatbelt_command(settings: Settings, command: str, cwd: Path) -> list[str]:
+    sandbox_exec = shutil.which("sandbox-exec")
+    if not sandbox_exec:
+        raise ValueError("sandbox-exec is required for RELAY_TOOL_SANDBOX=platform on macOS")
+
+    root = _tool_root(settings)
+    profile = _seatbelt_profile(root)
+    return [sandbox_exec, "-p", profile, "/bin/sh", "-lc", command]
+
+
+def _seatbelt_profile(root: Path) -> str:
+    root_literal = _scheme_string_literal(str(root))
+    return f"""
+(version 1)
+(deny default)
+(allow process*)
+(allow signal (target self))
+(allow sysctl-read)
+(allow file-read-metadata)
+(allow file-read*)
+(allow file-write*
+  (subpath {root_literal})
+  (subpath "/private/tmp")
+  (subpath "/tmp"))
+""".strip()
+
+
+def _scheme_string_literal(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def _next_tool_payload(
