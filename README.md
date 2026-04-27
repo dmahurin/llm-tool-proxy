@@ -16,6 +16,20 @@ Set these environment variables before starting `relay.py`:
 - `RELAY_HOST`: bind host, defaults to `0.0.0.0`
 - `RELAY_PORT`: bind port, defaults to `8080`
 - `RELAY_TIMEOUT_SECONDS`: upstream timeout, defaults to `120`
+- `RELAY_TOOL_ROOT`: root directory for local file and command tools, defaults to the current working directory
+- `RELAY_TOOL_COMMAND_TIMEOUT_SECONDS`: maximum command runtime, defaults to `30`
+- `RELAY_TOOL_MAX_OUTPUT_BYTES`: maximum stdout/stderr bytes returned per command stream, defaults to `20000`
+- `RELAY_MAX_TOOL_ITERATIONS`: maximum Responses tool-call turns per request, defaults to `8`
+
+## Local tools
+
+For `/v1/responses` requests, the relay adds three function tools before forwarding upstream:
+
+- `read_file`: reads a UTF-8 text file under `RELAY_TOOL_ROOT`
+- `write_file`: writes UTF-8 text content under `RELAY_TOOL_ROOT`
+- `run_command`: executes a shell command with an optional workspace-relative `cwd`
+
+When the upstream response contains matching `function_call` output items, the relay executes the tool locally and sends the prior response output plus `function_call_output` items back to `/v1/responses` until the model returns a response without local tool calls or `RELAY_MAX_TOOL_ITERATIONS` is reached. Streaming requests still stream upstream SSE chunks to the client while the relay watches completed response events and continues the tool loop.
 
 Run it with:
 
